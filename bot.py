@@ -9,6 +9,9 @@ from yarn import update_yarn
 from yarn import total_weight, total_length, total_skeins
 from patterns import find_patterns
 from colors import make_palette, palette_image, get_color_name
+from colors import generate_color_reference_image, resolve_color_choice
+from colors import hex_to_hls
+from colors import available_palette_schemes
 from tutorials import find_tutorials, search_links
 from saved import add_saved, get_saved, delete_saved
 from saved import pattern_shopping
@@ -59,7 +62,10 @@ def yarn_menu(message):
 yarn_questions = [
     ("name", "Введи название пряжи."),
     ("color", "Введи название цвета."),
-    ("hex", "Введи HEX-код цвета.\nНапример: #C28E9A"),
+    ("hex", "Выбери оттенок, наиболее близкий к цвету твоей пряжи.\n\n"
+        "Введи номер цвета с картинки (от 1 до 60).\n"
+        "Если знаешь точный HEX-код, можешь ввести его вручную.\n"
+        "Например: #C28E9A"),
     ("skeins", "Сколько моточков у тебя есть?"),
     ("skein_weight", "Какой вес одного моточка в граммах?"),
     ("length", "Какой метраж пряжи на 100 г?\nНапример: 200"),
@@ -90,7 +96,14 @@ def yarn_add(message):
 # (2) Вывод очередного вопроса
 def yarn_question(message, yarn_data, step):
 
-    _, question = yarn_questions[step]
+    field, question = yarn_questions[step]
+
+    # На шаге выбора цвета отправляем картинку с оттенками
+    if field == "hex":
+        image_path = generate_color_reference_image()
+
+        with open(image_path, "rb") as image:
+            bot.send_photo(message.chat.id, image)
 
     msg = bot.send_message(
         message.chat.id,
@@ -123,12 +136,9 @@ def yarn_answer(message, yarn_data, step):
         if not value:
             raise ValueError
 
-        # Проверяем HEX-код цвета
+        # Получаем HEX-код по номеру оттенка или введённому коду
         if field == "hex":
-            if not re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
-                raise ValueError
-
-            value = value.upper()
+            value = resolve_color_choice(value)
 
         # Проверяем количество моточков
         elif field == "skeins":
@@ -556,7 +566,10 @@ def palette_choose_color(message):
             raise ValueError
 
     except (ValueError, TypeError):
-        msg = bot.send_message(message.chat.id, "Введи правильный номер пряжи")
+        msg = bot.send_message(
+            message.chat.id,
+            "Введи правильный номер пряжи"
+        )
 
         bot.register_next_step_handler(msg, palette_choose_color)
         return
@@ -566,13 +579,16 @@ def palette_choose_color(message):
     # Меню цветовых сочетаний
     menu = types.ReplyKeyboardMarkup(resize_keyboard=True)
 
-    menu.row("Монохромное")
-    menu.row("Аналоговое")
-    menu.row("Комплементарное")
-    menu.row("Триада")
-    menu.row("Нейтральное")
+    # Получаем доступные сочетания для основного цвета
+    schemes = available_palette_schemes(base_yarn["hex"])
+
+    # Располагаем кнопки по две в строке
+    for i in range(0, len(schemes), 2):
+        menu.row(*schemes[i:i + 2])
+
     menu.row("/cancel")
 
+    # Отправляем сообщение с кнопками
     msg = bot.send_message(
         message.chat.id,
         f"Основной цвет: {base_yarn['color']}\n\n"
@@ -590,7 +606,7 @@ def palette_show(message, base_yarn):
 
     scheme = message.text
 
-    schemes = ["Монохромное", "Аналоговое", "Комплементарное", "Триада", "Нейтральное"]
+    schemes = available_palette_schemes(base_yarn["hex"])
 
     # Проверяем выбранный тип сочетания
     if scheme not in schemes:
